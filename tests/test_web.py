@@ -38,11 +38,22 @@ class AccessTests(Base):
         with self.assertRaises(APIError) as wrong:self.access.login('eddy','mala-clave-larga','1.1.1.1')
         with self.assertRaises(APIError) as unknown:self.access.login('nadie',GOOD,'1.1.1.1')
         self.assertEqual((wrong.exception.status,str(wrong.exception)),(unknown.exception.status,str(unknown.exception)))
-    def test_five_failures_lock_the_name_even_with_the_right_password(self):
-        for i in range(5):
-            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga',f'2.2.2.{i}')
-        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'3.3.3.3')
+    def test_five_failures_lock_that_visitor_for_that_name(self):
+        for _ in range(5):
+            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga','2.2.2.2')
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'2.2.2.2')
         self.assertEqual(error.exception.status,429)
+    def test_strangers_failing_on_a_name_cannot_lock_its_owner_out(self):
+        for i in range(30):
+            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga',f'2.2.{i}.1')
+        self.assertTrue(self.access.login('eddy',GOOD,'3.3.3.3')[0])
+    def test_many_failures_slow_every_attempt_instead_of_refusing(self):
+        self.access.slow_after=3;self.access.slow_seconds=.3
+        for i in range(3):
+            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga',f'2.2.{i}.1')
+        started=time.monotonic()
+        self.assertTrue(self.access.login('eddy',GOOD,'3.3.3.3')[0])
+        self.assertGreaterEqual(time.monotonic()-started,.3)
     def test_ten_failures_from_one_address_lock_that_address(self):
         for i in range(10):
             with self.assertRaises(APIError):self.access.login(f'user{i}','mala-clave-larga','4.4.4.4')
@@ -70,6 +81,24 @@ class AccessTests(Base):
         self.assertIsNone(self.access.session(token))
         self.assertFalse(any(d['id']==guest['id'] for d in self.deck.devices))
         with self.assertRaises(APIError):self.access.login('pareja',OTHER,'6.6.6.6')
+    def test_same_invitation_used_at_once_creates_only_one_person(self):
+        import threading
+        WebAccess.scrypt_n=2**14   # hace más lenta la creación para que las dos solicitudes se crucen
+        invite=self.access.invite(self.owner['id'],'Pareja');results=[];gate=threading.Barrier(2)
+        def use(name):
+            gate.wait()
+            try:self.access.accept(invite['code'],name,OTHER,'6.6.6.6');results.append('ok')
+            except APIError as error:results.append(error.status)
+        threads=[threading.Thread(target=use,args=(name,)) for name in ('uno','dos')]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join()
+        self.assertEqual(sorted(map(str,results)),['401','ok'])
+        self.assertEqual(len(self.access.store['users']),2);self.assertEqual(self.access.store['invites'],[])
+    def test_invitation_survives_a_rejected_name_or_password(self):
+        invite=self.access.invite(self.owner['id'],'Pareja')
+        with self.assertRaises(APIError):self.access.accept(invite['code'],'eddy',OTHER,'6.6.6.6')
+        with self.assertRaises(ValueError):self.access.accept(invite['code'],'pareja','corta','6.6.6.6')
+        self.assertEqual(self.access.accept(invite['code'],'pareja',OTHER,'6.6.6.6')[1]['name'],'pareja')
     def test_expired_invitation_is_refused(self):
         invite=self.access.invite(self.owner['id'],'Pareja')
         self.access.store['invites'][0]['expires']=int(time.time())-1

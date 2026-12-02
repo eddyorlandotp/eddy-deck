@@ -52,6 +52,8 @@ def clean_host(value):
 class WebAccess:
     """Usuarios, contraseñas, sesiones e invitaciones del acceso web."""
     scrypt_n=2**15
+    slow_after=60      # fallos recientes, de cualquier origen, a partir de los cuales se frena cada intento
+    slow_seconds=1.0
 
     def __init__(self,deck,local_test=False):
         self.deck=deck; self.path=Path(deck.data)/'web-access.json'; self.local_test=local_test
@@ -106,13 +108,18 @@ class WebAccess:
             self.deck.sessions.pop(user_id,None)
 
     def throttle(self,ip,name=''):
+        # Se bloquea a quien falla, no a la cuenta: si el límite fuera por nombre de usuario,
+        # cualquiera que lo conozca podría dejar fuera a su dueño fallando a propósito.
         now=time.monotonic()
         with self.lock:
             while self.failures and self.failures[0][0]<now-900:self.failures.popleft()
             by_ip=sum(1 for f in self.failures if f[1]==ip)
-            by_name=sum(1 for f in self.failures if name and f[2]==name)
-            if len(self.failures)>=60 or by_ip>=10 or by_name>=5:
+            by_pair=sum(1 for f in self.failures if name and f[1]==ip and f[2]==name)
+            if by_ip>=10 or by_pair>=5:
                 raise APIError(429,'Demasiados intentos. Espera 15 minutos.')
+            busy=len(self.failures)>=self.slow_after
+        # Muchos fallos desde direcciones distintas: todos los intentos se frenan, sin dejar fuera a nadie.
+        if busy:time.sleep(self.slow_seconds)
 
     def failed(self,ip,name=''):
         with self.lock:self.failures.append((time.monotonic(),ip,name))
@@ -246,12 +253,17 @@ class WebAccess:
         digest=self.digest(code) if isinstance(code,str) and len(code)<=128 else '';now=int(time.time())
         with self.lock:
             entry=next((i for i in self.store['invites'] if i['expires']>now and hmac.compare_digest(digest,i['hash'])),None)
+            # Una invitación sirve una sola vez: se retira en el mismo paso en que se encuentra,
+            # para que dos solicitudes simultáneas con el mismo enlace no creen dos accesos.
+            if entry:self.store['invites'].remove(entry);self.save()
         if not entry:
             self.failed(ip);raise APIError(401,'La invitación no es válida o ya venció. Pide otra.')
-        user=self.create_user(name,entry['display'],password,'guest',entry['power'])
-        with self.lock:
-            # Una invitación sirve una sola vez.
-            self.store['invites']=[i for i in self.store['invites'] if i['id']!=entry['id']];self.save()
+        try:user=self.create_user(name,entry['display'],password,'guest',entry['power'])
+        except Exception:
+            # Si no se pudo crear (usuario repetido, contraseña corta), el enlace vuelve a servir.
+            with self.lock:
+                if entry['expires']>int(time.time()):self.store['invites'].append(entry);self.save()
+            raise
         return self.new_session(user['id']),user
 
     def listing(self,actor):
