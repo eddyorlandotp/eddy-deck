@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f5ef">
+<meta name="robots" content="noindex,nofollow">
+<title>Eddy Deck · Entrar</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="web.css">
+<script src="login.js" defer></script>
+</head>
+<body class="web-page">
+<main class="web-card">
+  <div class="web-brand">eddy<span>deck</span><i></i></div>
+
+  <form id="login-form" novalidate>
+    <h1>Entrar</h1>
+    <p class="subtitle">Usa tu usuario y contraseña de Eddy Deck.</p>
+    <div class="field"><label for="login-name">Usuario</label><input id="login-name" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required></div>
+    <div class="field"><label for="login-password">Contraseña</label><input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></div>
+    <div id="login-error" class="field-error" role="alert"></div>
+    <button class="primary web-submit" type="submit">Entrar</button>
+  </form>
+
+  <form id="invite-form" novalidate hidden>
+    <h1>Crea tu acceso</h1>
+    <p class="subtitle">Te invitaron a usar Eddy Deck. Elige tu usuario y una contraseña que solo tú conozcas.</p>
+    <div class="field"><label for="invite-name">Usuario</label><input id="invite-name" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required><small>De 3 a 32 caracteres: letras minúsculas, números, punto o guion.</small></div>
+    <div class="field"><label for="invite-password">Contraseña</label><input id="invite-password" name="new-password" type="password" autocomplete="new-password" maxlength="128" required><small>Mínimo 10 caracteres.</small></div>
+    <div class="field"><label for="invite-repeat">Repite la contraseña</label><input id="invite-repeat" type="password" autocomplete="new-password" maxlength="128" required></div>
+    <div id="invite-error" class="field-error" role="alert"></div>
+    <button class="primary web-submit" type="submit">Crear mi acceso</button>
+  </form>
+</main>
+</body>
+</html>

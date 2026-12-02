@@ -65,7 +65,8 @@ def ensure_certificate(folder):
     folder=Path(folder)
     cert_path=folder/'server.crt'; key_path=folder/'server.key'
     if not cert_path.exists() or not key_path.exists():
-        if (folder/'storage-migration.json').exists() or read_json(folder/'devices.json',[]):
+        # Los accesos web no dependen de este certificado: solo cuentan los celulares vinculados.
+        if (folder/'storage-migration.json').exists() or any(not d.get('web') for d in read_json(folder/'devices.json',[])):
             raise RuntimeError('Falta la identidad de una PC ya vinculada. Conserva los datos y restaura su certificado y llave; no se generó otra identidad.')
         if cert_path.exists() or key_path.exists():
             raise RuntimeError('El certificado está incompleto. Conserva la carpeta de datos antes de repararlo.')
@@ -819,4 +820,8 @@ def start(deck,local_port=LOCAL_PORT,port=PORT,bind='0.0.0.0'):
             if time.monotonic()>=next_scan:
                 deck.start_scan(); next_scan=time.monotonic()+300
     threading.Thread(target=rescan,daemon=True).start()
+    # El acceso web es opcional y solo existe en la instalación real, no en accesorios de prueba.
+    if deck.port==PORT:
+        from companion import web
+        web.start_if_enabled(deck)
     return deck
