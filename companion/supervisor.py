@@ -49,6 +49,38 @@ def unresponsive(bad,first_bad,now):
     then only disconnects the phone. Require a sustained failure."""
     return bad>=3 and first_bad is not None and now-first_bad>=UNRESPONSIVE_SECONDS
 
+def child_process(parent_pid):
+    """PID del proceso de Python creado por parent_pid, o None."""
+    from ctypes import wintypes as W
+    class Entry(ctypes.Structure):
+        _fields_=[('dwSize',W.DWORD),('cntUsage',W.DWORD),('th32ProcessID',W.DWORD),('th32DefaultHeapID',ctypes.c_void_p),
+                  ('th32ModuleID',W.DWORD),('cntThreads',W.DWORD),('th32ParentProcessID',W.DWORD),('pcPriClassBase',W.LONG),
+                  ('dwFlags',W.DWORD),('szExeFile',W.WCHAR*260)]
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    k.CreateToolhelp32Snapshot.argtypes=[W.DWORD,W.DWORD];k.CreateToolhelp32Snapshot.restype=W.HANDLE
+    k.Process32FirstW.argtypes=[W.HANDLE,ctypes.POINTER(Entry)];k.Process32NextW.argtypes=[W.HANDLE,ctypes.POINTER(Entry)]
+    k.CloseHandle.argtypes=[W.HANDLE]
+    snapshot=k.CreateToolhelp32Snapshot(2,0)
+    if not snapshot or snapshot==W.HANDLE(-1).value:return None
+    try:
+        entry=Entry();entry.dwSize=ctypes.sizeof(Entry);more=k.Process32FirstW(snapshot,ctypes.byref(entry))
+        while more:
+            if entry.th32ParentProcessID==parent_pid and entry.szExeFile.lower().startswith('python'):return entry.th32ProcessID
+            more=k.Process32NextW(snapshot,ctypes.byref(entry))
+        return None
+    finally:k.CloseHandle(snapshot)
+
+def worker_pid(child_pid,lookup=child_process):
+    """PID con el que el receptor se identifica en runtime.json.
+
+    Al ejecutar desde el código dentro de un venv de Windows, python.exe es un
+    lanzador y el receptor real es su proceso hijo. Sin esto el vigilante lo
+    daba por caído ('runtime-other-pid') y lo reiniciaba cada minuto.
+    """
+    if getattr(sys,'frozen',False) or sys.prefix==sys.base_prefix:return child_pid
+    try:return lookup(child_pid) or child_pid
+    except Exception:return child_pid
+
 def restart_decision(exit_code,failures,requested=False):
     if requested:return 'restart'
     if exit_code==0:return 'stop'
@@ -98,15 +130,16 @@ def entry():
             record(data,'receiver.start','started')
             while child.poll() is None:
                 time.sleep(2)
-                atomic_json(data/'supervisor.json',{'pid':os.getpid(),'workerPid':child.pid,'at':time.time(),'monotonic':time.monotonic(),'failures':len(failures)})
+                pid=worker_pid(child.pid)
+                atomic_json(data/'supervisor.json',{'pid':os.getpid(),'workerPid':pid,'at':time.time(),'monotonic':time.monotonic(),'failures':len(failures)})
                 try:
                     r=json.loads(request.read_text())
-                    requested=restart_due(r,child.pid)
+                    requested=restart_due(r,pid)
                 except (OSError,ValueError):pass
                 if requested:
                     request.unlink(missing_ok=True);record(data,'receiver.repair','restarting');child.terminate();child.wait(timeout=10);break
                 if time.monotonic()-started<30:continue
-                problem=liveness_problem(data,child.pid)
+                problem=liveness_problem(data,pid)
                 if problem is None:bad=0;first_bad=None;reasons=[]
                 else:
                     bad+=1;first_bad=first_bad if first_bad is not None else time.monotonic()

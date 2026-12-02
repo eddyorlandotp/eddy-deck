@@ -16,6 +16,7 @@ from companion.core import APIError, Handler, LOG, Server, VERSION, atomic_json,
 
 WEB_PORT=47992
 SESSION_SECONDS=30*24*3600
+DEVICE_SECONDS=365*24*3600
 INVITE_SECONDS=24*3600
 MAX_USERS=8
 MAX_INVITES=5
@@ -52,8 +53,7 @@ def clean_host(value):
 class WebAccess:
     """Usuarios, contraseñas, sesiones e invitaciones del acceso web."""
     scrypt_n=2**15
-    slow_after=60      # fallos recientes, de cualquier origen, a partir de los cuales se frena cada intento
-    slow_seconds=1.0
+    account_failures=20   # fallos por cuenta desde dispositivos desconocidos, en 15 minutos
 
     def __init__(self,deck,local_test=False):
         self.deck=deck; self.path=Path(deck.data)/'web-access.json'; self.local_test=local_test
@@ -61,7 +61,8 @@ class WebAccess:
         self.store=read_json(self.path,{'version':1,'enabled':False,'host':'','users':[],'invites':[]})
         for key,default in (('enabled',False),('host',''),('users',[]),('invites',[])):
             self.store.setdefault(key,default)
-        self.failures=collections.deque()
+        # Acotado: quien falla desde muchas direcciones no puede hacer crecer la memoria sin límite.
+        self.failures=collections.deque(maxlen=5000)
         self.hashing=threading.BoundedSemaphore(3)
         self.dummy_salt=secrets.token_bytes(16)
 
@@ -107,22 +108,55 @@ class WebAccess:
                 atomic_json(Path(self.deck.data)/'devices.json',updated);self.deck.devices=updated
             self.deck.sessions.pop(user_id,None)
 
-    def throttle(self,ip,name=''):
-        # Se bloquea a quien falla, no a la cuenta: si el límite fuera por nombre de usuario,
-        # cualquiera que lo conozca podría dejar fuera a su dueño fallando a propósito.
-        now=time.monotonic()
+    @staticmethod
+    def origin(ip):
+        """Clave para contar intentos: una red IPv6 /64 completa cuenta como un solo visitante."""
+        try:address=ipaddress.ip_address(ip)
+        except ValueError:return str(ip)[:64]
+        if address.version==6:
+            mapped=address.ipv4_mapped
+            return str(mapped) if mapped else str(ipaddress.ip_network((address,64),strict=False))
+        return str(address)
+
+    def throttle(self,ip,name='',known=False):
+        """Tres límites en 15 minutos, todos decididos bajo el candado:
+        - por visitante (10 fallos) y por visitante y usuario (5 fallos);
+        - por cuenta (20 fallos desde dispositivos desconocidos, vengan de donde vengan), para que
+          repartir los intentos entre muchas direcciones no permita adivinar la contraseña.
+        El límite por cuenta no aplica a un dispositivo que ya entró antes con esa cuenta (known):
+        así nadie puede dejar fuera a su dueño fallando a propósito con su nombre de usuario.
+        """
+        now=time.monotonic();key=self.origin(ip)
         with self.lock:
             while self.failures and self.failures[0][0]<now-900:self.failures.popleft()
-            by_ip=sum(1 for f in self.failures if f[1]==ip)
-            by_pair=sum(1 for f in self.failures if name and f[1]==ip and f[2]==name)
+            by_ip=sum(1 for f in self.failures if f[1]==key)
+            by_pair=sum(1 for f in self.failures if name and f[1]==key and f[2]==name)
             if by_ip>=10 or by_pair>=5:
                 raise APIError(429,'Demasiados intentos. Espera 15 minutos.')
-            busy=len(self.failures)>=self.slow_after
-        # Muchos fallos desde direcciones distintas: todos los intentos se frenan, sin dejar fuera a nadie.
-        if busy:time.sleep(self.slow_seconds)
+            if name and not known and sum(1 for f in self.failures if f[2]==name and not f[3])>=self.account_failures:
+                raise APIError(429,'Demasiados intentos en esta cuenta. Espera 15 minutos o entra desde un dispositivo que ya hayas usado.')
 
-    def failed(self,ip,name=''):
-        with self.lock:self.failures.append((time.monotonic(),ip,name))
+    def failed(self,ip,name='',known=False):
+        with self.lock:self.failures.append((time.monotonic(),self.origin(ip),name,bool(known)))
+
+    # ------------------------------------------------------------ dispositivos conocidos
+    def known(self,name,token):
+        """True si este navegador ya entró antes con esa cuenta (cookie de dispositivo válida)."""
+        if not token or not isinstance(token,str) or len(token)>128:return False
+        digest=self.digest(token)
+        with self.lock:
+            user=next((u for u in self.store['users'] if u['name']==name),None)
+            return bool(user) and any(hmac.compare_digest(digest,k['hash']) for k in user.get('known',[]))
+
+    def trust(self,user_id):
+        """Marca este navegador como conocido para esa cuenta; devuelve el valor de su cookie."""
+        token=secrets.token_urlsafe(32)
+        with self.lock:
+            user=self.find(user_id)
+            if not user:raise APIError(401,'Inicia sesión.')
+            user['known']=user.get('known',[])[-9:]+[{'hash':self.digest(token),'created':int(time.time())}]
+            self.save()
+        return token
 
     def new_session(self,user_id):
         token=secrets.token_urlsafe(32);now=int(time.time())
@@ -152,9 +186,10 @@ class WebAccess:
                 self.store['users'].remove(user);self.drop_device(user['id']);raise
             return self.public(user)
 
-    def login(self,name,password,ip):
+    def login(self,name,password,ip,device=''):
         name=name.strip().lower()[:64] if isinstance(name,str) else ''
-        self.throttle(ip,name)
+        known=self.known(name,device)
+        self.throttle(ip,name,known)
         with self.lock:
             user=self.find(next((u['id'] for u in self.store['users'] if u['name']==name),''))
             salt=bytes.fromhex(user['salt']) if user else self.dummy_salt
@@ -162,7 +197,7 @@ class WebAccess:
         # Se calcula siempre, exista o no el usuario, para no revelarlo por el tiempo de respuesta.
         attempt=self.password_hash(password if isinstance(password,str) and len(password)<=128 else '',salt)
         if not user or not hmac.compare_digest(attempt,expected) or not self.device_active(user):
-            self.failed(ip,name);raise APIError(401,'Usuario o contraseña incorrectos.')
+            self.failed(ip,name,known);raise APIError(401,'Usuario o contraseña incorrectos.')
         token=self.new_session(user['id'])
         return token,self.public(user)
 
@@ -190,9 +225,10 @@ class WebAccess:
             user=self.find(user_id)
             if not user:raise APIError(401,'Inicia sesión.')
             name=user['name'];salt=bytes.fromhex(user['salt']);expected=user['hash']
-        self.throttle(ip,name)
+        # Quien llega aquí ya tiene una sesión válida: cuenta como dispositivo conocido.
+        self.throttle(ip,name,True)
         if not hmac.compare_digest(self.password_hash(current if isinstance(current,str) and len(current)<=128 else '',salt),expected):
-            self.failed(ip,name);raise APIError(401,'La contraseña actual no coincide.')
+            self.failed(ip,name,True);raise APIError(401,'La contraseña actual no coincide.')
         new_salt=secrets.token_bytes(16);hashed=self.password_hash(new,new_salt)
         with self.lock:
             user=self.find(user_id)
@@ -208,7 +244,8 @@ class WebAccess:
         with self.lock:
             user=next((u for u in self.store['users'] if u['name']==name),None)
             if not user:raise ValueError('No existe ese usuario.')
-            user['salt']=salt.hex();user['hash']=hashed;user['sessions']=[];self.save()
+            # También se olvidan sus dispositivos conocidos: se restablece cuando hay dudas.
+            user['salt']=salt.hex();user['hash']=hashed;user['sessions']=[];user['known']=[];self.save()
 
     def remove_user(self,actor_id,target_id):
         with self.lock:
@@ -253,17 +290,19 @@ class WebAccess:
         digest=self.digest(code) if isinstance(code,str) and len(code)<=128 else '';now=int(time.time())
         with self.lock:
             entry=next((i for i in self.store['invites'] if i['expires']>now and hmac.compare_digest(digest,i['hash'])),None)
-            # Una invitación sirve una sola vez: se retira en el mismo paso en que se encuentra,
-            # para que dos solicitudes simultáneas con el mismo enlace no creen dos accesos.
-            if entry:self.store['invites'].remove(entry);self.save()
         if not entry:
             self.failed(ip);raise APIError(401,'La invitación no es válida o ya venció. Pide otra.')
-        try:user=self.create_user(name,entry['display'],password,'guest',entry['power'])
-        except Exception:
-            # Si no se pudo crear (usuario repetido, contraseña corta), el enlace vuelve a servir.
-            with self.lock:
-                if entry['expires']>int(time.time()):self.store['invites'].append(entry);self.save()
-            raise
+        # Lo que puede rechazarse por un dato mal escrito se revisa antes de gastar la invitación.
+        name=clean_user_name(name);check_password(password)
+        with self.lock:
+            if any(u['name']==name for u in self.store['users']):raise APIError(409,'Ese usuario ya existe. Elige otro nombre.')
+            if len(self.store['users'])>=MAX_USERS:raise APIError(409,f'Hay {MAX_USERS} accesos web. Pide que quiten uno.')
+            # Una invitación sirve una sola vez: se retira aquí, bajo el candado, y solo si sigue en la
+            # lista. Así dos solicitudes simultáneas no crean dos accesos, y una invitación que se
+            # canceló mientras tanto no revive: nunca se vuelve a agregar.
+            if entry not in self.store['invites']:raise APIError(401,'La invitación no es válida o ya venció. Pide otra.')
+            self.store['invites'].remove(entry);self.save()
+        user=self.create_user(name,entry['display'],password,'guest',entry['power'])
         return self.new_session(user['id']),user
 
     def listing(self,actor):
@@ -317,16 +356,26 @@ class WebHandler(Handler):
     def cookie_name(self):
         return 'eddydeck-test' if self.server.access.local_test else '__Host-eddydeck'
 
-    def cookie(self,token,age):
+    def cookie(self,token,age,name=None):
         secure='' if self.server.access.local_test else ' Secure;'
-        return ('Set-Cookie',f'{self.cookie_name()}={token}; Path=/;{secure} HttpOnly; SameSite=Lax; Max-Age={age}')
+        return ('Set-Cookie',f'{name or self.cookie_name()}={token}; Path=/;{secure} HttpOnly; SameSite=Lax; Max-Age={age}')
 
-    def token(self):
+    def token(self,name=None):
         raw=self.headers.get('Cookie','')
         if not raw or len(raw)>4096:return ''
-        try:morsel=SimpleCookie(raw).get(self.cookie_name())
+        try:morsel=SimpleCookie(raw).get(name or self.cookie_name())
         except CookieError:return ''
         return morsel.value if morsel else ''
+
+    def device_name(self):
+        return self.cookie_name()+'-device'
+
+    def remember(self,user,headers):
+        """Deja en este navegador la cookie de dispositivo conocido, si todavía no la tiene."""
+        access=self.server.access
+        if not access.known(user['name'],self.token(self.device_name())):
+            headers.append(self.cookie(access.trust(user['id']),DEVICE_SECONDS,self.device_name()))
+        return headers
 
     def user(self,required=True):
         user=self.server.access.session(self.token())
@@ -362,7 +411,7 @@ class WebHandler(Handler):
             if not user:
                 if path in ('/','/index.html','/accesos'):return self.respond(302,b'','text/plain; charset=utf-8',[('Location','/login')])
                 raise APIError(401,'Inicia sesión.')
-            if path=='/web/me':return self.respond(200,user)
+            if path=='/web/me':return self.respond(200,user,headers=self.remember(user,[]))
             if path=='/web/users':return self.respond(200,access.listing(user))
             if path=='/api/heartbeat':
                 self.authenticate();return self.respond(200,{'name':socket.gethostname(),'version':VERSION,'addresses':[]})
@@ -397,11 +446,11 @@ class WebHandler(Handler):
             body=json.loads(self.rfile.read(size))
             if not isinstance(body,dict):raise APIError(400,'Solicitud no válida.')
             if path=='/web/login':
-                token,user=access.login(body.get('name'),body.get('password'),self.visitor())
-                return self.respond(200,{'user':user},headers=[self.cookie(token,SESSION_SECONDS)])
+                token,user=access.login(body.get('name'),body.get('password'),self.visitor(),self.token(self.device_name()))
+                return self.respond(200,{'user':user},headers=self.remember(user,[self.cookie(token,SESSION_SECONDS)]))
             if path=='/web/invites/accept':
                 token,user=access.accept(body.get('code'),body.get('name'),body.get('password'),self.visitor())
-                return self.respond(200,{'user':user},headers=[self.cookie(token,SESSION_SECONDS)])
+                return self.respond(200,{'user':user},headers=self.remember(user,[self.cookie(token,SESSION_SECONDS)]))
             if path=='/web/logout':
                 access.logout(self.token())
                 return self.respond(200,{'status':'closed'},headers=[self.cookie('',0)])

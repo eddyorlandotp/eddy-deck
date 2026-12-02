@@ -43,17 +43,38 @@ class AccessTests(Base):
             with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga','2.2.2.2')
         with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'2.2.2.2')
         self.assertEqual(error.exception.status,429)
-    def test_strangers_failing_on_a_name_cannot_lock_its_owner_out(self):
-        for i in range(30):
+    def test_spreading_guesses_over_many_addresses_hits_the_account_limit(self):
+        for i in range(20):
+            with self.assertRaises(APIError) as error:self.access.login('eddy','mala-clave-larga',f'2.2.{i}.1')
+            self.assertEqual(error.exception.status,401)
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'3.3.3.3')
+        self.assertEqual(error.exception.status,429)
+    def test_strangers_cannot_lock_the_owner_out_of_a_known_device(self):
+        device=self.access.trust(self.owner['id'])
+        for i in range(25):
             with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga',f'2.2.{i}.1')
-        self.assertTrue(self.access.login('eddy',GOOD,'3.3.3.3')[0])
-    def test_many_failures_slow_every_attempt_instead_of_refusing(self):
-        self.access.slow_after=3;self.access.slow_seconds=.3
-        for i in range(3):
-            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga',f'2.2.{i}.1')
-        started=time.monotonic()
-        self.assertTrue(self.access.login('eddy',GOOD,'3.3.3.3')[0])
-        self.assertGreaterEqual(time.monotonic()-started,.3)
+        self.assertTrue(self.access.login('eddy',GOOD,'3.3.3.3',device)[0])
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'3.3.3.4','no-es-un-dispositivo')
+        self.assertEqual(error.exception.status,429)
+    def test_known_device_is_still_limited_per_visitor(self):
+        device=self.access.trust(self.owner['id'])
+        for _ in range(5):
+            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga','2.2.2.2',device)
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'2.2.2.2',device)
+        self.assertEqual(error.exception.status,429)
+    def test_device_of_one_account_does_not_help_on_another(self):
+        other=self.access.create_user('ana','Ana',OTHER,'guest')
+        self.assertFalse(self.access.known('eddy',self.access.trust(other['id'])))
+    def test_ipv6_addresses_in_one_64_count_as_one_visitor(self):
+        for i in range(10):
+            with self.assertRaises(APIError):self.access.login(f'user{i}','mala-clave-larga',f'2001:db8:1:2::{i+1:x}')
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'2001:db8:1:2:ffff::9')
+        self.assertEqual(error.exception.status,429)
+        self.assertTrue(self.access.login('eddy',GOOD,'2001:db8:1:3::1')[0])
+    def test_resetting_a_password_on_the_pc_forgets_known_devices(self):
+        device=self.access.trust(self.owner['id'])
+        self.access.set_password('eddy',OTHER)
+        self.assertFalse(self.access.known('eddy',device))
     def test_ten_failures_from_one_address_lock_that_address(self):
         for i in range(10):
             with self.assertRaises(APIError):self.access.login(f'user{i}','mala-clave-larga','4.4.4.4')
@@ -99,6 +120,12 @@ class AccessTests(Base):
         with self.assertRaises(APIError):self.access.accept(invite['code'],'eddy',OTHER,'6.6.6.6')
         with self.assertRaises(ValueError):self.access.accept(invite['code'],'pareja','corta','6.6.6.6')
         self.assertEqual(self.access.accept(invite['code'],'pareja',OTHER,'6.6.6.6')[1]['name'],'pareja')
+    def test_cancelled_invitation_never_comes_back(self):
+        invite=self.access.invite(self.owner['id'],'Pareja')
+        with self.assertRaises(APIError):self.access.accept(invite['code'],'eddy',OTHER,'6.6.6.6')
+        self.access.cancel_invite(self.owner['id'],invite['id'])
+        with self.assertRaises(APIError) as error:self.access.accept(invite['code'],'pareja',OTHER,'6.6.6.6')
+        self.assertEqual(error.exception.status,401);self.assertEqual(self.access.store['invites'],[])
     def test_expired_invitation_is_refused(self):
         invite=self.access.invite(self.owner['id'],'Pareja')
         self.access.store['invites'][0]['expires']=int(time.time())-1
@@ -167,6 +194,22 @@ class HttpTests(Base):
         self.assertEqual(response.status,200);state=json.loads(raw)
         self.assertEqual(state['version'],web.VERSION)
         self.assertEqual((state['devices'],state['addresses'],state['internet']['addresses']),([],[],[]))
+    def test_login_leaves_a_device_cookie_once_and_logout_keeps_it(self):
+        connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=10)
+        connection.request('POST','/web/login',json.dumps({'name':'eddy','password':GOOD}),{'Content-Type':'application/json','Origin':self.origin})
+        response=connection.getresponse();response.read();cookies=response.msg.get_all('Set-Cookie');connection.close()
+        self.assertEqual(len(cookies),2)
+        device=next(c for c in cookies if c.startswith('eddydeck-test-device='))
+        self.assertIn('HttpOnly',device);self.assertIn('Max-Age=31536000',device)
+        both='; '.join(c.split(';')[0] for c in cookies)
+        self.assertTrue(self.access.known('eddy',device.split(';')[0].split('=',1)[1]))
+        response,_=self.request('GET','/web/me',cookie=both)
+        self.assertEqual(response.status,200);self.assertIsNone(response.getheader('Set-Cookie'))
+        response,_=self.request('POST','/web/logout',{},cookie=both)
+        self.assertNotIn('device',response.getheader('Set-Cookie'))
+    def test_existing_session_without_device_cookie_gets_one(self):
+        response,_=self.request('GET','/web/me',cookie=self.login())
+        self.assertTrue(response.getheader('Set-Cookie').startswith('eddydeck-test-device='))
     def test_production_cookie_is_host_bound_and_secure(self):
         self.access.local_test=False;self.access.store['host']='deck.example.com'
         response,_=self.request('POST','/web/login',{'name':'eddy','password':GOOD},headers={'Host':'deck.example.com','Origin':'https://deck.example.com'})
