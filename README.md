@@ -1,54 +1,57 @@
-# Eddy Deck 2.2.11 · Beta 13
+# Eddy Deck
 
-Beta 13 añade **salida de sonido de Windows**, **barra de volumen general** en Inicio y Música, y **Encender por LAN** desde Android incluso cuando la PC esté desconectada. Conserva las mejoras de reconexión de beta 12.
+**Controla tu PC con Windows desde tu celular Android: abre aplicaciones, acomoda ventanas, maneja la música y lanza rutinas con un toque.**
 
-El encendido requiere una red local y hardware configurado para Wake-on-LAN; enviar la señal no confirma que haya arrancado. Tailscale solo no despierta equipos apagados desde internet. Consulta [audio, encendido y límites de beta 13](docs/AUDIO-ENCENDIDO-BETA13.md).
+Windows y Android ejecutan el programa por sí mismos, sin IA ni suscripciones. USB y Wi-Fi funcionan sin cuentas. Para controlar desde datos móviles, esta versión usa Tailscale; requiere su aplicación y una cuenta en ambos equipos.
 
+Versión actual: **2.2.11 · Beta 13** · [Descargas](https://github.com/eddyorlandotp/eddy-deck/releases) · [Manual](docs/MANUAL-USUARIO.md) · [Novedades](docs/NOVEDADES.md) · [English](docs/README.en.md) · Licencia MIT
 
-Beta 12 hace que la conexión se repare sola:
+<p align="center">
+  <img src="docs/img/inicio.png" width="190" alt="Inicio: accesos directos a tus aplicaciones">
+  <img src="docs/img/biblioteca.png" width="190" alt="Biblioteca: aplicaciones detectadas en la PC">
+  <img src="docs/img/rutinas.png" width="190" alt="Rutinas: varios pasos con un toque">
+  <img src="docs/img/musica.png" width="190" alt="Música: control del reproductor y del volumen">
+</p>
+<p align="center"><sub>Capturas de la interfaz con datos de ejemplo.</sub></p>
 
-- Los accesos directos ya no pueden saltar a una versión antigua con otra identidad, y se corrigen solos en cada arranque.
-- Las copias anteriores quedan desactivadas.
-- Un vigilante sin permisos de administrador vuelve a abrir Eddy Deck si se cerró por un fallo, y avisa si un antivirus lo quitó. No lo reinstala sin ti.
-- El supervisor tolera pausas cortas de la PC.
-- El celular explica por qué no conecta: PC apagada, Eddy Deck cerrado o bloqueado, Tailscale apagado u otra copia.
+## Qué puedes hacer
 
-Consulta [la resiliencia y sus límites](docs/RESILIENCIA-BETA12.md).
+- **Abrir aplicaciones desde el celular.** Detecta el menú Inicio, accesos directos y juegos de Steam y Epic. También puedes agregar un `.exe` portable.
+- **Acomodar ventanas.** Elige en qué pantalla y con qué tamaño se abre cada aplicación: izquierda, derecha, vertical, maximizada o media pantalla.
+- **Crear rutinas.** Hasta 24 pasos en el orden que elijas: abrir una app, mover una ventana, controlar la música o esperar unos segundos.
+- **Manejar la música y el sonido.** Control directo de TIDAL y AIMP, y de las sesiones multimedia que publica Windows. Incluye volumen general y salida de sonido.
+- **Controlar la energía.** Bloquear, suspender, reiniciar y apagar con confirmación y 15 segundos para cancelar. Encender por LAN desde la red local si el equipo admite Wake-on-LAN.
+- **Conectarte como prefieras.** USB, Wi-Fi o datos móviles mediante Tailscale. No hay que abrir puertos en el router.
+- **Mantenerlo seguro.** TLS con huella exacta, código de vinculación de un solo uso y acceso revocable por dispositivo. Los informes de diagnóstico son archivos locales y no se envían a nadie automáticamente.
 
-Xbox registra un identificador para abrirse y otro para su ventana. Se añadió la correspondencia exacta, comprobada en su manifiesto instalado, sin asociar otras aplicaciones o widgets de ese paquete.
+## Requisitos
 
-Si una aplicación bloquea su ventana principal con un aviso o diálogo, Eddy Deck lo señala y conserva esa decisión pendiente. No intenta mover ni cerrar esa ventana desde los controles normales.
+- PC con **Windows 11 de 64 bits**. En Windows ARM depende de la emulación x64 y no se ha probado en un equipo real.
+- Celular con **Android 8.0 o posterior**.
+- Para usarlo fuera de casa: Tailscale instalado y con la misma cuenta en ambos equipos.
 
-Beta 11 unifica todos los selectores, incorpora la descarga verificada de instaladores desde GitHub y corrige fallos de guardado, cancelación y aperturas que pedían permisos. La campaña de pruebas clasifica todo el catálogo y distingue aplicaciones observadas, controles confirmados, permisos, inicio de sesión y casos pendientes. Consulta [el recorrido y sus límites](docs/RECORRIDO-BETA11.md) y [las actualizaciones de GitHub](docs/ACTUALIZACIONES-GITHUB.md).
+## Instalación
 
-Tu PC desde Android: aplicaciones, música, ventanas y rutinas. Windows y Android ejecutan el programa por sí mismos, sin IA ni suscripción a Codex. USB y Wi-Fi funcionan sin cuentas. Para controlar desde datos móviles, esta versión usa Tailscale; requiere su aplicación y una cuenta en ambos equipos.
+Por ahora todas las versiones publicadas son betas.
 
-## Manual y novedades de esta beta
+1. Entra a [GitHub Releases](https://github.com/eddyorlandotp/eddy-deck/releases) y descarga de la versión más reciente `EddyDeck-Windows-<versión>.zip` y `EddyDeck-Android.apk`.
+2. En la PC, extrae todo el ZIP; conserva las carpetas `_internal` y `usb`. Ejecuta **Instalar.cmd**. Se abre un comprobador que revisa Windows, la arquitectura, la firma y los archivos antes de instalar. Instala por usuario y crea los accesos directos.
+3. En el celular, instala el APK. Android pedirá permiso para instalar aplicaciones que no vienen de Play Store.
+4. Abre Eddy Deck en ambos. En Android usa **Agregar PC**, compara la huella y escribe el código de ocho dígitos que muestra Windows.
 
-Beta 10 corrige el bloqueo de rutinas al maximizar Roblox: su ventana no declara los botones habituales, pero acepta maximizarse. Ahora se comprueba el resultado real. Al abrir una aplicación puedes elegir **Traer al frente** (predeterminado, también para botones/rutinas anteriores) o **Dejar que Windows decida**. La opción se guarda en botones y pasos de apertura; mover y controlar música conservan su comportamiento. Si eliges **Minimizada**, tiene prioridad. Consulta [aperturas y primer plano](docs/APERTURAS-BETA10.md).
+[GitHub Releases](https://github.com/eddyorlandotp/eddy-deck/releases) es el origen de instaladores y versiones. El comprobador permite buscar, descargar y verificar la entrega sin iniciar sesión; instalar sigue siendo una acción explícita. Consulta [las actualizaciones de GitHub](docs/ACTUALIZACIONES-GITHUB.md).
 
+## Documentación
 
-Beta 9 corrige la identidad distinta entre arranques desde Codex y desde Windows: todos usan ahora `%USERPROFILE%\.eddydeck`. Conserva certificados, vinculación, botones y rutinas; las carpetas anteriores permanecen como respaldo. Mejora la búsqueda de la misma PC tras cambios de red y evita reenviar órdenes a ciegas. Consulta [la reconexión y sus límites](docs/RECONEXION-BETA9.md).
+- [Manual de usuario](docs/MANUAL-USUARIO.md): instrucciones completas, ejemplos y solución de problemas. También en [HTML](docs/MANUAL-USUARIO.html).
+- [Novedades por versión](docs/NOVEDADES.md).
+- [Pruebas realizadas y pendientes](docs/VALIDACION.md) y [resultado por aplicación](docs/CATALOGO-PRUEBAS.md).
+- [Arquitectura y mapa de código](docs/ARQUITECTURA-BETA2.md), [compatibilidad y seguridad](docs/COMPATIBILIDAD-Y-SEGURIDAD.md) y [entorno de compilación](docs/ENTORNO-COMPILACION.md).
+- [Qué se publica y qué no](docs/PUBLICACION.md).
 
-Beta 8 pule la interfaz con tonos claros, acento verde, navegación flotante y formularios más legibles. Los menús de edición tienen opciones propias, búsqueda en listas largas y soporte de teclado y Atrás. Las rutinas conservan sus valores y orden. Consulta [el diseño y sus pruebas](docs/DISENO-BETA8.md). No cambia el protocolo ni los motores de control de aplicaciones.
+## Contribuir
 
-Windows evita la suspensión automática mientras Eddy Deck está ejecutándose, incluso junto al reloj. Al salir libera esa solicitud; no modifica el plan de energía ni impide apagar el monitor. Android mantiene la pantalla encendida solamente mientras Eddy Deck está en primer plano. Bloquear manualmente, suspender desde Windows, cerrar la tapa, políticas del sistema o batería agotada pueden interrumpir la conexión; no hay despertar remoto.
-
-Lee [el manual de usuario](docs/MANUAL-USUARIO.html) para las instrucciones completas, ejemplos y solución de problemas. La versión [Markdown](docs/MANUAL-USUARIO.md) también se conserva. [VALIDACION.md](docs/VALIDACION.md) es el informe técnico de pruebas y pendientes.
-
-Beta 7 corrige la selección de música entre aplicaciones, la pausa inmediata tras cambiar pista en TIDAL y pérdidas de edición en rutinas. Media Player y otras sesiones que Windows expone aparecen como destinos explícitos. Consulta la [matriz de funciones y pruebas](docs/MATRIZ-FUNCIONES-BETA7.md) y [los resultados y límites](docs/VALIDACION.md).
-
-Beta 5 corrigió la reparación cuando falla el registro de cancelaciones y las respuestas atrasadas al cambiar de PC. Primero cancela y registra las tareas; después inicia la reparación. Ante un disco que no permite guardar, la cola se detiene y avisa. Consulta [los casos de fallo combinados](docs/FIABILIDAD-BETA5.md).
-
-La beta 4 corrigió los tiempos de confirmación cuando cambia la hora, los refrescos que coinciden con un guardado y la apertura de dos receptores sobre los mismos datos. Explica los fallos de inicio y libera los recursos incluso si falla el registro al cerrar. También impide que un editor antiguo vuelva a crear una rutina eliminada. El volumen de Windows está en Inicio; Bloquear está en Mi PC → Energía. Consulta [los cambios de fiabilidad](docs/FIABILIDAD-BETA4.md).
-
-Esta beta conserva los controles para ventanas existentes (minimizar, restaurar, proteger, cerrar y finalizar con confirmación), pausa de tareas siguientes, asociación prudente de apps actualizadas o importadas, comprobación firmada de archivos y reparación independiente de la aplicación Windows. Android reacciona a cambios de red, limita órdenes pendientes y conserva una copia del manual e informes.
-
-También recupera explícitamente una copia de botones cuando el perfil está dañado, distingue versiones incompatibles y conserva los recibos correctos ante respuestas atrasadas. Consulta [la arquitectura y el mapa de código](docs/ARQUITECTURA-BETA2.md) y [la matriz de compatibilidad](docs/COMPATIBILIDAD-Y-SEGURIDAD.md).
-
-El [entorno de compilación](docs/ENTORNO-COMPILACION.md) registra herramientas, dependencias y cuidados para futuras actualizaciones.
-
-[GitHub Releases](https://github.com/eddyorlandotp/eddy-deck/releases) es el origen de instaladores y versiones. El comprobador permite buscar, descargar y verificar la entrega sin iniciar sesión; instalar sigue siendo una acción explícita. Drive conserva una copia privada adicional de cada entrega.
+Las contribuciones son bienvenidas: reportes de fallos, pruebas en otros equipos, traducciones y mejoras de código. Lee [la guía para contribuir](https://github.com/eddyorlandotp/eddy-deck/blob/main/CONTRIBUTING.md) o abre [un reporte](https://github.com/eddyorlandotp/eddy-deck/issues).
 
 ## Uso diario
 
@@ -57,7 +60,7 @@ El [entorno de compilación](docs/ENTORNO-COMPILACION.md) registra herramientas,
 3. En **Biblioteca** busca una app y pulsa **+**. Detecta Inicio, accesos directos y juegos Steam/Epic. Se sincroniza al iniciar, cada cinco minutos y con **Sincronizar**. Puedes agregar un `.exe` portable desde Windows.
 4. Mantén pulsado el botón de abrir o toca **…** para guardar nombre, color, URL, pantalla y tamaño. **Preguntarme al abrir** solicita la pantalla cuando abres esa app. Los controles de música no preguntan por monitores.
 
-Windows debe estar encendido, despierto, con tu sesión iniciada y Eddy Deck ejecutándose. El inicio automático ocurre al entrar a Windows, no antes del inicio de sesión. Esta versión no enciende ni despierta la PC a distancia.
+Windows debe estar encendido, despierto, con tu sesión iniciada y Eddy Deck ejecutándose. El inicio automático ocurre al entrar a Windows, no antes del inicio de sesión. El encendido por LAN solo funciona desde la red local y con hardware configurado para Wake-on-LAN; no hay encendido desde internet.
 
 ## Conexiones
 
