@@ -1,5 +1,6 @@
 import copy, http.client, json, tempfile, time, unittest
 from pathlib import Path
+from unittest import mock
 from companion.core import APIError, Deck
 from companion import web
 from companion.web import WebAccess, start_web
@@ -71,6 +72,32 @@ class AccessTests(Base):
         with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'2001:db8:1:2:ffff::9')
         self.assertEqual(error.exception.status,429)
         self.assertTrue(self.access.login('eddy',GOOD,'2001:db8:1:3::1')[0])
+    def test_a_flood_against_made_up_names_cannot_empty_the_account_counter(self):
+        for i in range(20):
+            with self.assertRaises(APIError):self.access.login('eddy','mala-clave-larga',f'2.2.{i}.1')
+        for i in range(6000):self.access.failed(f'10.{i//250}.{i%250}.7',f'inventado{i}')
+        self.assertEqual(self.access.by_account.keys(),{'eddy'})
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'3.3.3.3')
+        self.assertEqual(error.exception.status,429)
+    def test_when_no_more_visitors_fit_new_ones_are_refused_not_forgotten(self):
+        self.access.tracked=5;device=self.access.trust(self.owner['id'])
+        for i in range(5):self.access.failed(f'7.7.7.{i}','inventado')
+        for i in range(4):self.access.failed('7.7.7.0','eddy')
+        self.access.failed('8.8.8.8','eddy')
+        self.assertEqual(len(self.access.by_visitor),5);self.assertEqual(len(self.access.by_account['eddy']),5)
+        with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'9.9.9.9')
+        self.assertEqual(error.exception.status,429)
+        self.assertTrue(self.access.login('eddy',GOOD,'9.9.9.9',device)[0])
+    def test_old_failures_stop_counting_and_are_forgotten(self):
+        for i in range(20):self.access.failed(f'2.2.{i}.1','eddy')
+        with mock.patch('companion.web.time.monotonic',return_value=time.monotonic()+web.WINDOW+1):
+            self.assertTrue(self.access.login('eddy',GOOD,'3.3.3.3')[0])
+            self.access.forget_old(time.monotonic())
+            self.assertEqual((self.access.by_visitor,self.access.by_pair,self.access.by_account),({},{},{}))
+    def test_changing_a_password_forgets_known_devices(self):
+        device=self.access.trust(self.owner['id'])
+        self.access.change_password(self.owner['id'],GOOD,OTHER,'1.1.1.1')
+        self.assertFalse(self.access.known('eddy',device))
     def test_resetting_a_password_on_the_pc_forgets_known_devices(self):
         device=self.access.trust(self.owner['id'])
         self.access.set_password('eddy',OTHER)
@@ -207,9 +234,20 @@ class HttpTests(Base):
         self.assertEqual(response.status,200);self.assertIsNone(response.getheader('Set-Cookie'))
         response,_=self.request('POST','/web/logout',{},cookie=both)
         self.assertNotIn('device',response.getheader('Set-Cookie'))
-    def test_existing_session_without_device_cookie_gets_one(self):
+    def test_a_session_alone_never_earns_a_device_cookie(self):
         response,_=self.request('GET','/web/me',cookie=self.login())
-        self.assertTrue(response.getheader('Set-Cookie').startswith('eddydeck-test-device='))
+        self.assertEqual(response.status,200);self.assertIsNone(response.getheader('Set-Cookie'))
+    def test_changing_password_over_http_replaces_the_device_cookie(self):
+        connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=10)
+        connection.request('POST','/web/login',json.dumps({'name':'eddy','password':GOOD}),{'Content-Type':'application/json','Origin':self.origin})
+        response=connection.getresponse();response.read();first=response.msg.get_all('Set-Cookie');connection.close()
+        old=next(c for c in first if 'device=' in c).split(';')[0].split('=',1)[1]
+        connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=10)
+        connection.request('POST','/web/password',json.dumps({'current':GOOD,'new':OTHER}),{'Content-Type':'application/json','Origin':self.origin,'Cookie':'; '.join(c.split(';')[0] for c in first)})
+        response=connection.getresponse();response.read();second=response.msg.get_all('Set-Cookie');connection.close()
+        self.assertEqual(response.status,200)
+        new=next(c for c in second if 'device=' in c).split(';')[0].split('=',1)[1]
+        self.assertFalse(self.access.known('eddy',old));self.assertTrue(self.access.known('eddy',new))
     def test_production_cookie_is_host_bound_and_secure(self):
         self.access.local_test=False;self.access.store['host']='deck.example.com'
         response,_=self.request('POST','/web/login',{'name':'eddy','password':GOOD},headers={'Host':'deck.example.com','Origin':'https://deck.example.com'})

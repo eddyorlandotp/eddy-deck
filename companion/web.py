@@ -17,6 +17,9 @@ from companion.core import APIError, Handler, LOG, Server, VERSION, atomic_json,
 WEB_PORT=47992
 SESSION_SECONDS=30*24*3600
 DEVICE_SECONDS=365*24*3600
+WINDOW=900            # segundos durante los que cuenta un intento fallido
+VISITOR_FAILURES=10   # por visitante
+PAIR_FAILURES=5       # por visitante y usuario
 INVITE_SECONDS=24*3600
 MAX_USERS=8
 MAX_INVITES=5
@@ -54,6 +57,7 @@ class WebAccess:
     """Usuarios, contraseñas, sesiones e invitaciones del acceso web."""
     scrypt_n=2**15
     account_failures=20   # fallos por cuenta desde dispositivos desconocidos, en 15 minutos
+    tracked=20000         # visitantes con fallos recientes que se recuerdan a la vez
 
     def __init__(self,deck,local_test=False):
         self.deck=deck; self.path=Path(deck.data)/'web-access.json'; self.local_test=local_test
@@ -61,8 +65,8 @@ class WebAccess:
         self.store=read_json(self.path,{'version':1,'enabled':False,'host':'','users':[],'invites':[]})
         for key,default in (('enabled',False),('host',''),('users',[]),('invites',[])):
             self.store.setdefault(key,default)
-        # Acotado: quien falla desde muchas direcciones no puede hacer crecer la memoria sin límite.
-        self.failures=collections.deque(maxlen=5000)
+        # Contadores de fallos recientes, separados por visitante, por visitante y usuario, y por cuenta.
+        self.by_visitor={};self.by_pair={};self.by_account={}
         self.hashing=threading.BoundedSemaphore(3)
         self.dummy_salt=secrets.token_bytes(16)
 
@@ -127,17 +131,34 @@ class WebAccess:
         así nadie puede dejar fuera a su dueño fallando a propósito con su nombre de usuario.
         """
         now=time.monotonic();key=self.origin(ip)
+        recent=lambda marks:sum(1 for at in marks if at>now-WINDOW) if marks else 0
         with self.lock:
-            while self.failures and self.failures[0][0]<now-900:self.failures.popleft()
-            by_ip=sum(1 for f in self.failures if f[1]==key)
-            by_pair=sum(1 for f in self.failures if name and f[1]==key and f[2]==name)
-            if by_ip>=10 or by_pair>=5:
+            if recent(self.by_visitor.get(key))>=VISITOR_FAILURES or (name and recent(self.by_pair.get((key,name)))>=PAIR_FAILURES):
                 raise APIError(429,'Demasiados intentos. Espera 15 minutos.')
-            if name and not known and sum(1 for f in self.failures if f[2]==name and not f[3])>=self.account_failures:
+            if name and not known and recent(self.by_account.get(name))>=self.account_failures:
                 raise APIError(429,'Demasiados intentos en esta cuenta. Espera 15 minutos o entra desde un dispositivo que ya hayas usado.')
+            # Si ya no cabe registrar a un visitante nuevo, se le rechaza: nunca se descartan
+            # fallos recientes para hacer sitio, porque eso permitiría vaciar los contadores.
+            if not known and key not in self.by_visitor and len(self.by_visitor)>=self.tracked:
+                self.forget_old(now)
+                if len(self.by_visitor)>=self.tracked:raise APIError(429,'Hay demasiados intentos en curso. Espera unos minutos.')
+
+    def forget_old(self,now):
+        for counters in (self.by_visitor,self.by_pair,self.by_account):
+            for key in [k for k,marks in counters.items() if not marks or marks[-1]<=now-WINDOW]:del counters[key]
 
     def failed(self,ip,name='',known=False):
-        with self.lock:self.failures.append((time.monotonic(),self.origin(ip),name,bool(known)))
+        now=time.monotonic();key=self.origin(ip)
+        with self.lock:
+            if len(self.by_visitor)>=self.tracked or len(self.by_pair)>=self.tracked:self.forget_old(now)
+            # Cada contador guarda solo los últimos fallos que necesita su límite y vive aparte:
+            # una avalancha contra nombres inventados no toca el contador de una cuenta real.
+            if key in self.by_visitor or len(self.by_visitor)<self.tracked:
+                self.by_visitor.setdefault(key,collections.deque(maxlen=VISITOR_FAILURES)).append(now)
+            if name and ((key,name) in self.by_pair or len(self.by_pair)<self.tracked):
+                self.by_pair.setdefault((key,name),collections.deque(maxlen=PAIR_FAILURES)).append(now)
+            if name and not known and any(u['name']==name for u in self.store['users']):
+                self.by_account.setdefault(name,collections.deque(maxlen=self.account_failures)).append(now)
 
     # ------------------------------------------------------------ dispositivos conocidos
     def known(self,name,token):
@@ -233,8 +254,9 @@ class WebAccess:
         with self.lock:
             user=self.find(user_id)
             if not user:raise APIError(401,'Inicia sesión.')
-            # Cambiar la contraseña cierra las demás sesiones abiertas de esa persona.
-            user['salt']=new_salt.hex();user['hash']=hashed;user['sessions']=[];self.save()
+            # Cambiar la contraseña cierra las demás sesiones abiertas de esa persona y olvida
+            # sus dispositivos conocidos; el navegador que la cambió recibe una marca nueva.
+            user['salt']=new_salt.hex();user['hash']=hashed;user['sessions']=[];user['known']=[];self.save()
         return self.new_session(user_id)
 
     def set_password(self,name,password):
@@ -411,7 +433,7 @@ class WebHandler(Handler):
             if not user:
                 if path in ('/','/index.html','/accesos'):return self.respond(302,b'','text/plain; charset=utf-8',[('Location','/login')])
                 raise APIError(401,'Inicia sesión.')
-            if path=='/web/me':return self.respond(200,user,headers=self.remember(user,[]))
+            if path=='/web/me':return self.respond(200,user)
             if path=='/web/users':return self.respond(200,access.listing(user))
             if path=='/api/heartbeat':
                 self.authenticate();return self.respond(200,{'name':socket.gethostname(),'version':VERSION,'addresses':[]})
@@ -457,7 +479,7 @@ class WebHandler(Handler):
             user=self.user()
             if path=='/web/password':
                 token=access.change_password(user['id'],body.get('current'),body.get('new'),self.visitor())
-                return self.respond(200,{'status':'changed'},headers=[self.cookie(token,SESSION_SECONDS)])
+                return self.respond(200,{'status':'changed'},headers=self.remember(user,[self.cookie(token,SESSION_SECONDS)]))
             if path=='/web/invites/create':return self.respond(200,access.invite(user['id'],body.get('display',''),body.get('power') is True))
             if path=='/web/invites/cancel':return self.respond(200,access.cancel_invite(user['id'],body.get('id')))
             if path=='/web/users/remove':return self.respond(200,access.remove_user(user['id'],body.get('id')))
