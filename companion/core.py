@@ -31,7 +31,15 @@ def atomic_json(path, value):
     with temp.open('w',encoding='utf-8') as stream:
         json.dump(value,stream,ensure_ascii=False,indent=2)
         stream.flush(); os.fsync(stream.fileno())
-    os.replace(temp,path)
+    # En Windows, sustituir un archivo falla con PermissionError mientras otro proceso lo tiene
+    # abierto para leerlo (el vigilante lee runtime.json; el receptor, supervisor.json; un
+    # antivirus, cualquiera). Dura milisegundos: se reintenta en vez de perder la escritura.
+    for attempt in range(40):
+        try:
+            os.replace(temp,path);return
+        except PermissionError:
+            if attempt==39:raise
+            time.sleep(.025)
 
 def read_json(path, default):
     if not path.exists():

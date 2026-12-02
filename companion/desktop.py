@@ -154,6 +154,12 @@ class Desktop:
         threading.Thread(target=run_usb,daemon=True).start()
     def tick(self):
         if self.deck.closed: return
+        # Un fallo puntual (por ejemplo, no poder guardar el latido) no debe detener este ciclo:
+        # sin él no hay más latidos y el vigilante reinicia un receptor que funciona.
+        try:self.refresh_status()
+        except Exception:logging.exception('No se pudo actualizar el estado de la ventana; se reintenta.')
+        self.root.after(1500,self.tick)
+    def refresh_status(self):
         self.startup.set(self.startup_exists())
         self.ip_label.configure(text='Dirección de la PC: '+(', '.join(self.deck.addresses) or 'Sin red'))
         with self.deck.lock:
@@ -173,7 +179,6 @@ class Desktop:
                 seconds=max(0,int(self.deck.pin_until-time.monotonic()))
                 self.pin_status.configure(text=f'Código de un solo uso · vence en {seconds//60}:{seconds%60:02d}')
             atomic_json(self.deck.data/'runtime.json',{'pid':os.getpid(),'localPort':self.deck.local_port,'port':self.deck.port,'addresses':self.deck.addresses,'fingerprint':self.deck.fingerprint,'recentClients':recent,'monotonic':time.monotonic()})
-        self.root.after(1500,self.tick)
     def add_manual(self):
         path=filedialog.askopenfilename(title='Elige el ejecutable de la aplicación',filetypes=[('Aplicación de Windows','*.exe')])
         if not path: return
