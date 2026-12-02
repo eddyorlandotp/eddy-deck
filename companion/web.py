@@ -137,11 +137,9 @@ class WebAccess:
                 raise APIError(429,'Demasiados intentos. Espera 15 minutos.')
             if name and not known and recent(self.by_account.get(name))>=self.account_failures:
                 raise APIError(429,'Demasiados intentos en esta cuenta. Espera 15 minutos o entra desde un dispositivo que ya hayas usado.')
-            # Si ya no cabe registrar a un visitante nuevo, se le rechaza: nunca se descartan
-            # fallos recientes para hacer sitio, porque eso permitiría vaciar los contadores.
-            if not known and key not in self.by_visitor and len(self.by_visitor)>=self.tracked:
-                self.forget_old(now)
-                if len(self.by_visitor)>=self.tracked:raise APIError(429,'Hay demasiados intentos en curso. Espera unos minutos.')
+            # Si la tabla de visitantes se llena, los nuevos dejan de contarse por visitante (ver
+            # failed), pero no se rechaza a nadie ni se olvidan fallos recientes: el límite por
+            # cuenta, que solo guarda usuarios reales, es el que impide adivinar una contraseña.
 
     def forget_old(self,now):
         for counters in (self.by_visitor,self.by_pair,self.by_account):

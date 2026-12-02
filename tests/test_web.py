@@ -79,15 +79,23 @@ class AccessTests(Base):
         self.assertEqual(self.access.by_account.keys(),{'eddy'})
         with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'3.3.3.3')
         self.assertEqual(error.exception.status,429)
-    def test_when_no_more_visitors_fit_new_ones_are_refused_not_forgotten(self):
-        self.access.tracked=5;device=self.access.trust(self.owner['id'])
+    def test_a_full_visitor_table_blocks_nobody_and_forgets_nothing(self):
+        self.access.tracked=5
         for i in range(5):self.access.failed(f'7.7.7.{i}','inventado')
-        for i in range(4):self.access.failed('7.7.7.0','eddy')
-        self.access.failed('8.8.8.8','eddy')
-        self.assertEqual(len(self.access.by_visitor),5);self.assertEqual(len(self.access.by_account['eddy']),5)
+        # Con la tabla llena, quien llega de nuevo todavía puede entrar con su contraseña...
+        self.assertTrue(self.access.login('eddy',GOOD,'9.9.9.9')[0])
+        # ...sus fallos ya no se anotan por visitante, pero sí en la cuenta...
+        for i in range(20):
+            with self.assertRaises(APIError) as error:self.access.login('eddy','mala-clave-larga',f'8.8.{i}.8')
+            self.assertEqual(error.exception.status,401)
+        self.assertEqual(set(self.access.by_visitor),{f'7.7.7.{i}' for i in range(5)})
+        # ...así que el límite por cuenta sigue cerrando el paso a quien adivina.
         with self.assertRaises(APIError) as error:self.access.login('eddy',GOOD,'9.9.9.9')
         self.assertEqual(error.exception.status,429)
-        self.assertTrue(self.access.login('eddy',GOOD,'9.9.9.9',device)[0])
+        # Y quienes ya estaban anotados siguen limitados.
+        for _ in range(4):self.access.failed('7.7.7.0','inventado')
+        with self.assertRaises(APIError) as error:self.access.login('inventado',GOOD,'7.7.7.0')
+        self.assertEqual(error.exception.status,429)
     def test_old_failures_stop_counting_and_are_forgotten(self):
         for i in range(20):self.access.failed(f'2.2.{i}.1','eddy')
         with mock.patch('companion.web.time.monotonic',return_value=time.monotonic()+web.WINDOW+1):
