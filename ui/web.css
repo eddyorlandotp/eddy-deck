@@ -1,0 +1,42 @@
+/* Acceso web: entrada, invitación y administración de accesos. */
+.web-page{min-height:100dvh;display:grid;place-items:start center;padding:calc(34px + env(safe-area-inset-top,0px)) 22px calc(40px + env(safe-area-inset-bottom,0px))}
+.web-card{width:min(430px,100%)}
+.web-card.wide{width:min(620px,100%)}
+.web-brand{display:flex;align-items:baseline;font-size:22px;letter-spacing:-1.5px;font-weight:730;margin-bottom:38px}
+.web-brand span{font-weight:370;margin-left:1px}
+.web-brand i{height:6px;width:6px;border-radius:50%;background:#518875;align-self:flex-start;margin:5px 0 0 4px}
+.web-card h1{font-size:31px;font-weight:570;letter-spacing:-1.2px;margin:0 0 10px}
+.web-card h2{font-size:17px;font-weight:570;letter-spacing:-.3px;margin:34px 0 4px}
+.web-card .subtitle{font-size:13px;margin-bottom:22px}
+.web-card .field input{font-size:16px}
+.web-submit{width:100%;padding:14px 18px;font-size:14px;margin-top:6px}
+.web-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}
+.web-top .web-brand{margin:0}
+.web-people{margin-left:auto;color:inherit}
+.web-row{background:#fff7;border:1px solid var(--line);border-radius:16px;padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;margin:10px 0}
+.web-row>div{min-width:0}
+.web-row strong{display:block;font-weight:550;font-size:14px;overflow-wrap:anywhere}
+.web-row small{font-size:12px;color:#7d857a;margin-top:5px;line-height:1.5}
+.web-row .secondary{flex-shrink:0}
+.web-check{display:flex;gap:12px;align-items:flex-start;font-size:13px;line-height:1.5;margin:14px 0}
+.web-check input{accent-color:var(--blue);width:20px;height:20px;flex-shrink:0;margin-top:1px}
+.web-link{border:1px solid #cfdcc9;background:#eef3ea;border-radius:16px;padding:16px 18px;margin:16px 0}
+.web-link input{width:100%;border:1px solid #dedfd5;border-radius:10px;padding:11px 12px;font-size:13px;background:#fff;color:#3d4739;margin:10px 0}
+.web-link p{font-size:12px;line-height:1.6;color:#55664f;margin:0}
+.web-actions{display:flex;gap:9px;flex-wrap:wrap}
+.web-actions button{flex:1;min-width:120px}
+.web-ok{font-size:12px;color:#4d7a53;line-height:1.6;min-height:2px}
+
+/* Panel abierto por la web: se ocultan las opciones que solo funcionan en la PC o en Android. */
+.setting-row:has([data-action="toggle-startup"]),
+.setting-row:has([data-action="internet-guide"]),
+.setting-row:has([data-action="revoke"]),
+.setting-row:has([data-action="manage-pcs"]),
+.setting-row:has([data-action="toggle-background"]){display:none}
+/* Invitados: sin reparación ni restauración de copias. */
+.web-guest [data-action="repair-pc"],
+.web-guest [data-action="repair-files"],
+.web-guest .setting-row:has([data-action="import"]){display:none}
+/* Accesos sin energía: sin apagar, reiniciar, suspender, bloquear ni finalizar programas. */
+.web-no-power .power-grid,
+.web-no-power [data-action="window-force"]{display:none}
